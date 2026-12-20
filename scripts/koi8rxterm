@@ -1,0 +1,17 @@
+#!/bin/sh
+# koi8rxterm: run xterm with a KOI8-R locale and KOI8-R input and output.
+#
+# XTERM_PROGRAM selects another xterm binary.
+#
+# SPDX-License-Identifier: X11
+
+program=${XTERM_PROGRAM:-xterm}
+
+koi8_locale=$(locale -a 2>/dev/null | grep -i -E 'koi8-?r$' | head -n 1)
+if [ -n "$koi8_locale" ]
+then
+    LC_ALL=$koi8_locale
+    export LC_ALL
+fi
+
+exec "$program" -class KOI8RXTerm -k8 "$@"

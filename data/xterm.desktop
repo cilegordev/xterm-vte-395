@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=XTerm
+GenericName=Terminal
+Comment=Standard terminal emulator (GTK3/VTE)
+Exec=xterm
+Terminal=false
+Type=Application
+Icon=xterm-color
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;cmd;
+StartupWMClass=XTerm

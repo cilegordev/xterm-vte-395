@@ -1,0 +1,21 @@
+#!/bin/sh
+# uxterm: run xterm in a UTF-8 environment.
+#
+# If the current locale is not UTF-8, the first installed UTF-8 locale is
+# used instead. XTERM_PROGRAM selects another xterm binary.
+#
+# SPDX-License-Identifier: X11
+
+program=${XTERM_PROGRAM:-xterm}
+
+if [ "$(locale charmap 2>/dev/null)" != "UTF-8" ]
+then
+    utf8_locale=$(locale -a 2>/dev/null | grep -i -E '\.utf-?8$' | head -n 1)
+    if [ -n "$utf8_locale" ]
+    then
+        LC_ALL=$utf8_locale
+        export LC_ALL
+    fi
+fi
+
+exec "$program" -class UXTerm -u8 "$@"

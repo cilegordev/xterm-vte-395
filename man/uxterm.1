@@ -1,0 +1,12 @@
+.TH UXTERM 1 "395" "X Window System" "User Commands"
+.SH NAME
+uxterm \- xterm wrapper for UTF-8 environments
+.SH SYNOPSIS
+.B uxterm
+[\fIxterm options\fP]
+.SH DESCRIPTION
+Ensures a UTF-8 locale is selected, then runs
+.B xterm
+with \fB\-class UXTerm \-u8\fP.  Set \fBXTERM_PROGRAM\fP to use a different binary.
+.SH SEE ALSO
+xterm(1)

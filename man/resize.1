@@ -1,0 +1,26 @@
+.TH RESIZE 1 "395" "X Window System" "User Commands"
+.SH NAME
+resize \- set environment variables to the terminal's size
+.SH SYNOPSIS
+.B resize
+[\fB\-c\fP | \fB\-u\fP] [\fB\-s\fP [\fIrows columns\fP]] [\fB\-v\fP]
+.SH DESCRIPTION
+Asks the terminal for its size (xterm window operation 18) and prints shell
+commands that set \fBCOLUMNS\fP and \fBLINES\fP.  Use it as
+\fBeval "$(resize)"\fP.  If the terminal does not answer, the kernel's idea of
+the window size is used.
+.SH OPTIONS
+.TP
+.B \-c
+C shell syntax.  Default when $SHELL contains "csh".
+.TP
+.B \-u
+Bourne shell syntax.
+.TP
+.B \-s \fR[\fIrows columns\fP]
+Ask the terminal to resize itself first.
+.TP
+.B \-v
+Print the version.
+.SH SEE ALSO
+xterm(1)

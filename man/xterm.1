@@ -1,0 +1,147 @@
+.TH XTERM 1 "395" "X Window System" "User Commands"
+.SH NAME
+xterm \- terminal emulator for X (xterm-vte, GTK 3 and VTE)
+.SH SYNOPSIS
+.B xterm
+[\fIoptions\fP] [\fB\-e\fP \fIcommand\fP [\fIarguments\fP]]
+.SH DESCRIPTION
+.B xterm
+opens a terminal window.  This implementation keeps the xterm command line,
+X resources and environment variables, but terminal emulation, rendering,
+selection and the pty are provided by the VTE widget on top of GTK 3.
+.PP
+Tektronix 4014 mode, ReGIS graphics, the Xt popup menus and the
+\fBXTerm.ad\fP application defaults of the original program are not part of
+this version.
+.PP
+The window is the one of the VTE demo terminal: a header bar with Copy,
+Paste and Find buttons, a menu (new terminal, copy as HTML, find, reset,
+input enabled, full screen), a search popover with case, whole-word and
+regular-expression options, and a scroll bar on the right.  Colours default
+to white on black and the font to DejaVu Sans Mono 12.  Escape sequences are documented in
+.IR ctlseqs.txt .
+The set actually understood is that of VTE.
+.SH OPTIONS
+A "+" in front of a boolean option turns it off.
+.TP
+.BI \-display " display"
+X server to contact.
+.TP
+.BI \-T " string", " \-title " string
+Window title.  Defaults to the command name or "xterm".
+.TP
+.BI \-fa " face", " \-fs " size
+Font face and point size (Xft style).
+.TP
+.BI \-fn " font"
+Font.  A Pango description ("Monospace 11") or an XLFD name.  XLFD names are
+converted by family, weight, slant and size only.
+.TP
+.BI \-fg " color", " \-bg " color, " \-cr " color
+Foreground, background and cursor colours.
+Names, \fB#rrggbb\fP and \fBrgb:rr/gg/bb\fP are accepted.
+.TP
+.B \-rv
+Reverse video.
+.TP
+.B \-sb, \-leftbar, \-rightbar
+Show or hide (\fB+sb\fP) the scroll bar.  \fB\-leftbar\fP and \fB\-rightbar\fP choose the side (default right).
+.TP
+.BI \-sl " lines"
+Lines of scrollback.
+.TP
+.B \-ls
+Run the shell as a login shell.
+.TP
+.B \-hold
+Keep the window open after the command exits.
+.TP
+.B \-bc
+Blinking cursor.
+.TP
+.B \-vb
+Silence the audible bell.
+.TP
+.B \-sk, \-si
+Scroll to the bottom on key press.  \fB\-si\fP stops scrolling on output.
+.TP
+.B \-u8, \-k8
+Force UTF-8, or use KOI8-R for input and output.
+.TP
+.B \-maximized, \-fullscreen
+Start maximised or full screen.
+.TP
+.BI \-class " name", " \-name " name
+WM_CLASS class and instance.
+.TP
+.BI \-tn " name"
+Value of $TERM for the child (default \fBxterm-256color\fP).
+.TP
+.BI \-xrm " resourcestring"
+Set a resource, for example \fB\-xrm 'XTerm*scrollBar: true'\fP.
+.TP
+.BI \-e " command ..."
+Run \fIcommand\fP instead of the user's shell.  Must be the last option.
+.PP
+The window always opens with 80x24 cells and is placed by the window manager
+(so the "center new windows" setting of Xfce works).  \fB\-geometry\fP is accepted
+and ignored.  Options such as \fB\-ah\fP, \fB\-aw\fP, \fB\-cm\fP, \fB\-mb\fP, \fB\-t\fP,
+\fB\-ms\fP, \fB\-b\fP and \fB\-bw\fP are accepted and ignored.
+\fB\-into\fP and \fB\-S\fP are not supported.
+.SH CONFIGURATION
+Settings are read in this order, later sources overriding earlier ones:
+.IP 1. 3
+\fI/etc/xdg/xterm/xterm.conf\fP
+.IP 2. 3
+\fI$XDG_CONFIG_HOME/xterm/xterm.conf\fP (usually \fI~/.config/xterm/xterm.conf\fP)
+.IP 3. 3
+X resources from the \fBRESOURCE_MANAGER\fP property (xrdb), for lines
+starting with \fBXTerm\fP, the instance name, or "*".  Tektronix resources are
+ignored.
+.IP 4. 3
+Command-line options and \fB\-xrm\fP.
+.PP
+The files use INI syntax.  Names are case-insensitive and "-" or "_" are
+ignored, so \fBsaveLines\fP, \fBsave-lines\fP and \fBscrollback\fP are all valid.
+Recognised keys: \fBforeground\fP, \fBbackground\fP, \fBcursorColor\fP,
+\fBcolor0\fP\-\fBcolor15\fP, \fBhighlightColor\fP, \fBhighlightTextColor\fP,
+\fBfaceName\fP, \fBfaceSize\fP, \fBfont\fP, \fBsaveLines\fP, \fBscrollBar\fP,
+\fBscrollbarLeft\fP, \fBloginShell\fP, \fBhold\fP, \fBreverseVideo\fP,
+\fBcursorBlink\fP, \fBcursorShape\fP, \fBcursorUnderLine\fP,
+\fBaudibleBell\fP, \fBvisualBell\fP, \fBboldColors\fP, \fBpointerMode\fP,
+\fBscrollTtyOutput\fP, \fBscrollKey\fP, \fBurlMatching\fP,
+\fBsixelGraphics\fP, \fBtermName\fP, \fBtitle\fP,
+\fBencoding\fP, \fButf8\fP, \fBcjkWidth\fP, \fBwordChars\fP, \fBmaximized\fP,
+\fBfullscreen\fP.
+.SH KEYS AND MOUSE
+.TP
+Shift+Ctrl+C, Ctrl+Insert
+Copy.
+.TP
+Shift+Ctrl+V, Shift+Insert
+Paste (Shift+Insert pastes the primary selection).
+.TP
+Shift+Ctrl+A
+Select all.
+.TP
+Ctrl++, Ctrl+\-, Shift+Ctrl+0
+Larger, smaller, normal font.
+.TP
+Shift+Ctrl+F
+Open the search popover.
+.TP
+Ctrl+click
+Open the URL or hyperlink under the pointer.
+.PP
+Selecting text sets the PRIMARY selection and the middle button pastes it, as
+in classic xterm.
+.SH ENVIRONMENT
+The child receives \fBTERM\fP, \fBCOLORTERM=truecolor\fP,
+\fBXTERM_VERSION\fP, \fBXTERM_SHELL\fP, \fBXTERM_LOCALE\fP and, on X11,
+\fBWINDOWID\fP.  \fBSHELL\fP selects the shell.  \fBXTERM_CONFIG\fP overrides
+the configuration file search.
+.SH SEE ALSO
+resize(1), uxterm(1), koi8rxterm(1), vte(3)
+.SH AUTHORS
+Original xterm by Thomas E. Dickey and many others.  GTK 3/VTE front end
+derived from its packaging and documentation.

@@ -1,0 +1,9 @@
+build/
+builddir/
+*.tar.gz
+*.tar.xz
+*.rpm
+*.o
+*.swp
+.vscode/
+.idea/

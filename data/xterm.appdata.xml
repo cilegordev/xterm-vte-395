@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Based on appdata by Thomas Dickey <dickey@invisible-island.net> -->
+<component type="desktop">
+  <id>xterm.desktop</id>
+  <metadata_license>CC-BY-3.0</metadata_license>
+  <content_rating type="oars-1.0" />
+  <project_license>X11</project_license>
+  <name>XTerm</name>
+  <summary>Terminal emulator for the X Window System (GTK3/VTE)</summary>
+  <description>
+    <p>
+      XTerm is the classic terminal emulator, here rebuilt on top of GTK 3
+      and the VTE widget while keeping the familiar xterm command line.
+    </p>
+    <p>
+      You would use xterm to get a shell prompt, to run command-line programs.
+    </p>
+  </description>
+  <keywords>
+    <keyword>shell</keyword>
+    <keyword>prompt</keyword>
+    <keyword>command</keyword>
+    <keyword>commandline</keyword>
+    <keyword>cmd</keyword>
+    <keyword>terminal</keyword>
+  </keywords>
+  <releases>
+    <release version="395" date="2024-10-24"/>
+  </releases>
+  <url type="homepage">https://invisible-island.net/xterm/</url>
+  <developer_name>Thomas E. Dickey</developer_name>
+</component>

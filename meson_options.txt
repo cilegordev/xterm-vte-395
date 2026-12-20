@@ -1,0 +1,2 @@
+option('x11', type: 'feature', value: 'auto',
+  description: 'Use Xlib to read X resources and to export WINDOWID')
