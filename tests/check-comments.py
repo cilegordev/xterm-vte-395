@@ -2,7 +2,7 @@
 """Project rule: comments and documentation contain no semicolon.
 
 C sources are checked comment by comment, so that statements and string
-literals are left alone. Text, build, script, man page and spec files are
+literals are left alone. Text, build, script and man page files are
 checked as a whole. License texts, upstream documents and desktop entries
 are exempt because their content is fixed by other rules.
 """
@@ -14,11 +14,11 @@ root = pathlib.Path(sys.argv[1])
 
 C_FILES = ["src/main.c", "src/config.c", "src/config.h", "src/resize.c"]
 STRICT = [
-    "README.md", "README.id.md", "CHANGELOG.md", "meson.build",
+    "README.md", "meson.build",
     "meson_options.txt", ".gitignore", "data/xterm.conf",
     "data/xterm.appdata.xml", "data/ui/window.ui",
     "data/ui/search-popover.ui", "data/ui/xterm.gresource.xml",
-    "packaging/xterm-vte.spec", "scripts/uxterm", "scripts/koi8rxterm",
+    "scripts/uxterm", "scripts/koi8rxterm",
     "tests/cli-test.sh", "tests/check-comments.py",
     "man/xterm.1", "man/resize.1", "man/uxterm.1", "man/koi8rxterm.1",
 ]

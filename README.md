@@ -4,15 +4,17 @@ A terminal emulator for X with the classic **xterm command line**, built on
 **GTK 3** and the **VTE** widget, with a **Meson** build system.
 
 The window looks and behaves like the VTE demo terminal (`vte-2.91`) with a
-header bar, copy, paste and find buttons, a menu and a search popover. The
+header bar, copy, paste, find and new tab buttons, tabs, a menu and a search popover. The
 command line options, X resources, `resize`, `uxterm` and `koi8rxterm` of
 xterm are kept, so existing launchers and scripts keep working.
 
 ## Features
 
 - Terminal emulation, Unicode, true colour, hyperlinks and input handling from VTE
-- Header bar with copy, paste and find buttons and a gear menu
-  (new terminal, copy as HTML, find, reset, input enabled, full screen)
+- Tabs as in xfce4-terminal. A new tab starts the shell in the directory of
+  the current tab, and the tab bar is shown with two or more tabs
+- Header bar with copy, paste, find and new tab buttons and a gear menu
+  (new tab, close tab, new terminal, copy as HTML, find, reset, input enabled, full screen, about)
 - Search popover with match case, whole word, regular expression and wrap around
 - Ctrl+click opens URLs and OSC 8 hyperlinks
 - The window opens with 80x24 cells at its natural size and is mapped once,
@@ -107,6 +109,11 @@ A `+` in front of a boolean option turns it off.
 | Shift+Insert | Paste the primary selection |
 | Shift+Ctrl+A | Select all |
 | Shift+Ctrl+F | Open the search popover |
+| Shift+Ctrl+T, Shift+Ctrl+W | New tab, close tab |
+| Ctrl+PageUp, Ctrl+PageDown | Previous and next tab, with two or more tabs |
+| Shift+Ctrl+PageUp, Shift+Ctrl+PageDown | Move the tab, with two or more tabs |
+| Alt+1 to Alt+9 | Go to a tab, when that tab exists and there are two or more |
+| Middle click on a tab | Close the tab |
 | Shift+Ctrl+Plus, Shift+Ctrl+Minus | Larger and smaller font |
 | Shift or Ctrl with keypad Plus or Minus | Larger and smaller font (handled by VTE) |
 | Shift+Ctrl+0 | Normal font size |
@@ -184,24 +191,6 @@ man/        manual pages
 scripts/    uxterm and koi8rxterm wrappers
 tests/      tests run by meson test, including the comment style check
 docs/       upstream documents kept for reference
-packaging/  RPM spec file
-```
-
-## Packaging
-
-An RPM spec file is in [`packaging/xterm-vte.spec`](packaging/xterm-vte.spec).
-It provides and conflicts with `xterm`, so it replaces the classic package.
-
-```sh
-rpmbuild -ba packaging/xterm-vte.spec
-```
-
-Put the release tarball `xterm-vte-395.tar.gz` into `SOURCES` first. A tag
-named `v395` on GitHub produces a tarball with the right directory name. For a
-local build create it from the repository:
-
-```sh
-git archive --prefix=xterm-vte-395/ -o ~/rpmbuild/SOURCES/xterm-vte-395.tar.gz HEAD
 ```
 
 ## License and credits
@@ -220,5 +209,5 @@ xterm-vte is not affiliated with the xterm or VTE projects.
 
 Comments and documentation in this project do not use the semicolon
 character. `meson test` checks this rule for C comments and for all text,
-build, script, man page and spec files. License texts, upstream documents and
+build, script and man page files. License texts, upstream documents and
 desktop entries are exempt.

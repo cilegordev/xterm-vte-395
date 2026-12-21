@@ -5,7 +5,10 @@
  * widget. This file provides the window, the option parsing, the shell
  * start up and the glue between them.
  *
- * The window (header bar with copy, paste and find buttons, gear menu,
+ * Tabs work like those of xfce4-terminal: a GtkNotebook holds one page per
+ * terminal and the tab bar is shown only when there are two or more.
+ *
+ * The window (header bar with copy, paste, find and new tab buttons, gear menu,
  * search popover, scroll bar) follows the VTE demo terminal vte-2.91.
  * Its UI definitions are derived from src/app of vte 0.74
  * (GPL-3.0-or-later, Christian Persch). Default colours and font follow
@@ -53,7 +56,11 @@ typedef struct {
 	GPtrArray *ops;
 
 	GtkApplication *gapp;
-	GtkWidget *window, *grid, *term, *scrollbar;
+	GtkWidget *window, *notebook;
+	/* grid, term and scrollbar always belong to the current tab */
+	GtkWidget *grid, *term, *scrollbar;
+	GdkGeometry hints;	/* last size hints, width_inc 0 if none yet */
+	gboolean closing;	/* the window is being destroyed */
 	GtkWidget *find_button, *readonly_emblem;
 	GtkClipboard *clipboard;
 
@@ -73,6 +80,24 @@ typedef struct {
 } XtApp;
 
 static XtApp app;
+
+/* One notebook page. Owned by the page widget. */
+typedef struct {
+	XtApp *a;
+	GtkWidget *page, *term, *scrollbar, *label;
+	char *fallback_title;	/* used while the child sets no title */
+	GPid pid;
+} XtTab;
+
+#define TAB_KEY "xt-tab"
+
+static XtTab *new_tab(XtApp *a, char **cmd, const char *cwd);
+static void close_tab(XtTab *tab);
+static void spawn_child(XtApp *a, GtkWidget *term, char **cmd, const char *cwd);
+static void add_dingus(XtApp *a, VteTerminal *t);
+static void on_input_enabled_state(GAction *action, GParamSpec *ps, gpointer d);
+static void on_selection_changed(VteTerminal *t, gpointer data);
+static gboolean on_button_press(GtkWidget *w, GdkEventButton *ev, gpointer data);
 
 /* ---------------------------------------------------------------------- *
  * command line
@@ -300,7 +325,7 @@ to_rgba(const char *spec, GdkRGBA *out)
 }
 
 static void
-apply_colors(XtApp *a)
+apply_colors(XtApp *a, VteTerminal *t)
 {
 	static const char *const xterm_pal[16] = {
 		"#000000", "#cd0000", "#00cd00", "#cdcd00",
@@ -324,7 +349,6 @@ apply_colors(XtApp *a)
 	if (c->reverse) {
 		tmp = fg; fg = bg; bg = tmp;
 	}
-	VteTerminal *t = VTE_TERMINAL(a->term);
 	/* No palette: keep VTE's built-in one, as the demo terminal does. */
 	vte_terminal_set_colors(t, &fg, &bg, custom ? pal : NULL, custom ? 16 : 0);
 
@@ -337,7 +361,7 @@ apply_colors(XtApp *a)
 }
 
 static void
-apply_font(XtApp *a)
+apply_font(XtApp *a, VteTerminal *t)
 {
 	XtConfig *c = &a->cfg;
 	char *desc;
@@ -346,14 +370,14 @@ apply_font(XtApp *a)
 	else
 		desc = xt_font_to_pango(c->font);
 	PangoFontDescription *fd = pango_font_description_from_string(desc);
-	vte_terminal_set_font(VTE_TERMINAL(a->term), fd);
+	vte_terminal_set_font(t, fd);
 	pango_font_description_free(fd);
 	g_free(desc);
 }
 
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 static void
-apply_encoding(XtApp *a)
+apply_encoding(XtApp *a, VteTerminal *t)
 {
 	XtConfig *c = &a->cfg;
 	const char *enc = NULL;
@@ -369,7 +393,7 @@ apply_encoding(XtApp *a)
 
 	if (enc && g_ascii_strcasecmp(enc, "UTF-8") && g_ascii_strcasecmp(enc, "UTF8")) {
 		GError *err = NULL;
-		if (!vte_terminal_set_encoding(VTE_TERMINAL(a->term), enc, &err)) {
+		if (!vte_terminal_set_encoding(t, enc, &err)) {
 			g_printerr("xterm: cannot use encoding %s: %s\n", enc,
 				   err ? err->message : "unknown error");
 			g_clear_error(&err);
@@ -379,10 +403,9 @@ apply_encoding(XtApp *a)
 G_GNUC_END_IGNORE_DEPRECATIONS
 
 static void
-apply_behaviour(XtApp *a)
+apply_behaviour(XtApp *a, VteTerminal *t)
 {
 	XtConfig *c = &a->cfg;
-	VteTerminal *t = VTE_TERMINAL(a->term);
 	VteCursorShape shape = VTE_CURSOR_SHAPE_BLOCK;
 
 	if (!g_ascii_strcasecmp(c->cursor_shape, "underline"))
@@ -406,7 +429,7 @@ apply_behaviour(XtApp *a)
 	vte_terminal_set_rewrap_on_resize(t, TRUE);
 	if (c->sixel && vte_get_features() && strstr(vte_get_features(), "+SIXEL"))
 		vte_terminal_set_enable_sixel(t, TRUE);
-	apply_encoding(a);
+	apply_encoding(a, t);
 }
 
 
@@ -428,7 +451,8 @@ update_geometry(XtApp *a)
 	/* Hints before the first map would use a base size without header bar and
 	 * shadow, and GTK would then round the initial height down to whole
 	 * cells, silently dropping a row.  So wait until the window is mapped. */
-	if (cw <= 0 || ch <= 0 || !gtk_widget_get_mapped(a->window))
+	if (cw <= 0 || ch <= 0 || !gtk_widget_get_mapped(a->window) ||
+	    gtk_widget_get_allocated_height(a->grid) <= 1)
 		return;
 
 	/* Same method as the VTE demo (vteapp_window_update_geometry in app.cc).
@@ -457,6 +481,38 @@ update_geometry(XtApp *a)
 	gtk_window_set_geometry_hints(GTK_WINDOW(a->window), NULL, &h,
 				      GDK_HINT_RESIZE_INC | GDK_HINT_BASE_SIZE |
 				      GDK_HINT_MIN_SIZE);
+	a->hints = h;
+}
+
+/* Show the tab bar only with two or more tabs. The window grows or shrinks
+ * by the height of the bar so that the terminal keeps its rows. */
+static void
+update_tab_bar(XtApp *a)
+{
+	GtkNotebook *nb = GTK_NOTEBOOK(a->notebook);
+	gboolean show = gtk_notebook_get_n_pages(nb) > 1;
+	GtkRequisition before, after;
+
+	if (show == gtk_notebook_get_show_tabs(nb))
+		return;
+	gtk_widget_get_preferred_size(a->notebook, NULL, &before);
+	gtk_notebook_set_show_tabs(nb, show);
+	gtk_widget_get_preferred_size(a->notebook, NULL, &after);
+
+	int delta = after.height - before.height;
+	if (!gtk_widget_get_mapped(a->window) || !a->hints.width_inc ||
+	    (a->win_state & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
+			     GDK_WINDOW_STATE_TILED)))
+		return;
+	int ww, wh;
+	gtk_window_get_size(GTK_WINDOW(a->window), &ww, &wh);
+	/* the hints must change first, or the new height is rounded away */
+	a->hints.base_height += delta;
+	a->hints.min_height += delta;
+	gtk_window_set_geometry_hints(GTK_WINDOW(a->window), NULL, &a->hints,
+				      GDK_HINT_RESIZE_INC | GDK_HINT_BASE_SIZE |
+				      GDK_HINT_MIN_SIZE);
+	gtk_window_resize(GTK_WINDOW(a->window), ww, wh + delta);
 }
 
 static void
@@ -475,6 +531,13 @@ zoom(XtApp *a, double factor, gboolean reset)
 	a->old_cw = vte_terminal_get_char_width(t);
 	a->old_ch = vte_terminal_get_char_height(t);
 	a->regrid = TRUE;
+	GList *pages = gtk_container_get_children(GTK_CONTAINER(a->notebook));
+	for (GList *l = pages; l; l = l->next) {
+		XtTab *tab = g_object_get_data(l->data, TAB_KEY);
+		if (tab->term != a->term)
+			vte_terminal_set_font_scale(VTE_TERMINAL(tab->term), s);
+	}
+	g_list_free(pages);
 	vte_terminal_set_font_scale(t, s);
 }
 
@@ -486,8 +549,10 @@ static void
 on_char_size_changed(VteTerminal *t, guint w, guint h, gpointer data)
 {
 	XtApp *a = data;
-	(void) t;
-	update_geometry(a);
+	if (GTK_WIDGET(t) != a->term)
+		return;
+	if (a->regrid || (int) w != a->hints.width_inc || (int) h != a->hints.height_inc)
+		update_geometry(a);
 	if (a->regrid) {
 		a->regrid = FALSE;
 		if (!(a->win_state & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
@@ -505,48 +570,62 @@ static void on_increase_font(VteTerminal *t, gpointer d) { (void) t; zoom(d, 1.2
 static void on_decrease_font(VteTerminal *t, gpointer d) { (void) t; zoom(d, 1.0 / 1.2, FALSE); }
 
 static void
+update_title(XtTab *tab)
+{
+	const char *title = vte_terminal_get_window_title(VTE_TERMINAL(tab->term));
+	if (!title || !*title)
+		title = tab->fallback_title;
+	gtk_label_set_text(GTK_LABEL(tab->label), title);
+	gtk_widget_set_tooltip_text(tab->label, title);
+	if (tab->term == tab->a->term)
+		gtk_window_set_title(GTK_WINDOW(tab->a->window), title);
+}
+
+static void
 on_title_changed(VteTerminal *t, gpointer data)
 {
-	XtApp *a = data;
-	const char *title = vte_terminal_get_window_title(t);
-	if (title && *title)
-		gtk_window_set_title(GTK_WINDOW(a->window), title);
-	else if (a->cfg.title)
-		gtk_window_set_title(GTK_WINDOW(a->window), a->cfg.title);
-	else
-		gtk_window_set_title(GTK_WINDOW(a->window), "xterm");
+	(void) t;
+	update_title(data);
 }
 
 static void
 on_child_exited(VteTerminal *t, int status, gpointer data)
 {
-	XtApp *a = data;
+	XtTab *tab = data;
+	XtApp *a = tab->a;
 	(void) t;
 	if (WIFEXITED(status))
 		a->exit_status = WEXITSTATUS(status);
 	else if (WIFSIGNALED(status))
 		a->exit_status = 128 + WTERMSIG(status);
+	tab->pid = -1;
 	if (!a->cfg.hold)
-		gtk_widget_destroy(a->window);	/* last window: application quits */
+		close_tab(tab);		/* last tab: window and application quit */
 }
 
 static void
 on_spawn_done(VteTerminal *t, GPid pid, GError *err, gpointer data)
 {
-	XtApp *a = data;
-	(void) t;
+	(void) data;
+	if (!t)			/* the tab was closed while starting */
+		return;
+	XtTab *tab = g_object_get_data(G_OBJECT(gtk_widget_get_parent(GTK_WIDGET(t))), TAB_KEY);
 	if (err || pid < 0) {
-		g_printerr("xterm: cannot run %s: %s\n",
-			   a->cmd ? a->cmd[0] : "shell", err ? err->message : "failed");
-		a->exit_status = 1;
-		gtk_widget_destroy(a->window);
+		g_printerr("xterm: cannot run the command: %s\n",
+			   err ? err->message : "failed");
+		tab->a->exit_status = 1;
+		close_tab(tab);
+		return;
 	}
+	tab->pid = pid;
 }
 
 static void
 on_selection_changed(VteTerminal *t, gpointer data)
 {
 	XtApp *a = data;
+	if (GTK_WIDGET(t) != a->term)
+		return;
 	GAction *act = g_action_map_lookup_action(G_ACTION_MAP(a->window), "copy");
 	g_simple_action_set_enabled(G_SIMPLE_ACTION(act), vte_terminal_get_has_selection(t));
 }
@@ -648,6 +727,28 @@ act_new(GSimpleAction *act, GVariant *p, gpointer d)
 		g_clear_error(&err);
 	}
 	g_free(self);
+}
+
+static void
+act_about(GSimpleAction *act, GVariant *p, gpointer d)
+{
+	XtApp *a = d;
+	(void) act; (void) p;
+	gtk_show_about_dialog(GTK_WINDOW(a->window),
+		"program-name", "xterm",
+		"version", XTERM_PATCHLEVEL " (GTK 3 and VTE 2.91)",
+		"logo-icon-name", "xterm-color",
+		"comments",
+		"Mark Vandevoorde wrote the first xterm in 1984 for the "
+		"VAXstation 100, and it soon became part of the X Window System. "
+		"It emulates the DEC VT102 and Tektronix 4014 terminals. "
+		"Thomas E. Dickey has maintained it since 1996.\n\n"
+		"This edition keeps the familiar xterm command line and runs on "
+		"GTK 3 and VTE 2.91. You get tabs, a header bar, text search, "
+		"clickable links and true colour. VTE handles the terminal "
+		"emulation, so Tektronix mode is not available here.",
+		"license-type", GTK_LICENSE_GPL_3_0,
+		NULL);
 }
 
 static void
@@ -800,6 +901,276 @@ build_search_popover(XtApp *a)
 }
 
 /* ---------------------------------------------------------------------- *
+ * tabs (behaviour follows xfce4-terminal)
+ * ---------------------------------------------------------------------- */
+
+static XtTab *
+current_tab(XtApp *a)
+{
+	return g_object_get_data(G_OBJECT(a->grid), TAB_KEY);
+}
+
+/* Working directory of a tab: what the shell reports with OSC 7, else the
+ * directory of the child process. Returns NULL when neither is known. */
+static char *
+tab_directory(XtTab *tab)
+{
+	char *dir = NULL;
+	const char *uri = vte_terminal_get_current_directory_uri(VTE_TERMINAL(tab->term));
+	if (uri)
+		dir = g_filename_from_uri(uri, NULL, NULL);
+	if (!dir && tab->pid > 0) {
+		char *link = g_strdup_printf("/proc/%d/cwd", (int) tab->pid);
+		dir = g_file_read_link(link, NULL);
+		g_free(link);
+	}
+	if (dir && !g_file_test(dir, G_FILE_TEST_IS_DIR))
+		g_clear_pointer(&dir, g_free);	/* remote or deleted */
+	return dir;
+}
+
+static void
+open_tab(XtApp *a)
+{
+	char *cwd = tab_directory(current_tab(a));
+	XtTab *tab = new_tab(a, NULL, cwd);	/* the shell, not the -e command */
+	g_free(cwd);
+	gtk_widget_grab_focus(tab->term);
+}
+
+static void
+close_tab(XtTab *tab)
+{
+	XtApp *a = tab->a;
+	if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(a->notebook)) <= 1) {
+		gtk_widget_destroy(a->window);
+		return;
+	}
+	/* destroying the terminal can emit child-exited, which must not close a
+	 * second time */
+	g_signal_handlers_disconnect_by_data(tab->term, tab);
+	gtk_widget_destroy(tab->page);	/* closing the pty hangs up the child */
+	update_tab_bar(a);
+	gtk_widget_grab_focus(a->term);
+}
+
+/* Point the window, the actions and the search popover at another tab. */
+static void
+on_switch_page(GtkNotebook *nb, GtkWidget *page, guint num, gpointer data)
+{
+	XtApp *a = data;
+	XtTab *tab = g_object_get_data(G_OBJECT(page), TAB_KEY);
+	(void) nb; (void) num;
+	if (a->closing)
+		return;
+	a->grid = tab->page;
+	a->term = tab->term;
+	a->scrollbar = tab->scrollbar;
+	a->regrid = FALSE;
+
+	/* replaces the action of the previous tab */
+	GAction *input = G_ACTION(g_property_action_new("input-enabled", a->term,
+							"input-enabled"));
+	g_signal_connect(input, "notify::state", G_CALLBACK(on_input_enabled_state), a);
+	g_action_map_add_action(G_ACTION_MAP(a->window), input);
+	on_input_enabled_state(input, NULL, a);
+	g_object_unref(input);
+
+	on_selection_changed(VTE_TERMINAL(a->term), a);
+	update_title(tab);
+
+	gtk_widget_hide(a->popover);
+	g_clear_pointer(&a->s_pattern, g_free);
+	a->s_has_regex = FALSE;
+	search_update_regex(a);
+	s_wrap_toggled(GTK_TOGGLE_BUTTON(a->s_wrap), a);
+	gtk_widget_grab_focus(a->term);
+}
+
+static void
+on_tab_close_clicked(GtkButton *b, gpointer data)
+{
+	(void) b;
+	close_tab(data);
+}
+
+/* middle click on a tab closes it */
+static gboolean
+on_tab_label_press(GtkWidget *w, GdkEventButton *ev, gpointer data)
+{
+	(void) w;
+	if (ev->type == GDK_BUTTON_PRESS && ev->button == GDK_BUTTON_MIDDLE) {
+		close_tab(data);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static GtkWidget *
+build_tab_label(XtTab *tab)
+{
+	GtkWidget *events = gtk_event_box_new();
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic",
+							 GTK_ICON_SIZE_MENU);
+
+	tab->label = gtk_label_new(NULL);
+	gtk_label_set_ellipsize(GTK_LABEL(tab->label), PANGO_ELLIPSIZE_END);
+	gtk_label_set_width_chars(GTK_LABEL(tab->label), 8);
+	gtk_event_box_set_visible_window(GTK_EVENT_BOX(events), FALSE);
+	gtk_button_set_relief(GTK_BUTTON(close), GTK_RELIEF_NONE);
+	gtk_widget_set_focus_on_click(close, FALSE);
+	gtk_widget_set_tooltip_text(close, "Close tab");
+	gtk_box_pack_start(GTK_BOX(box), tab->label, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(box), close, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(events), box);
+	g_signal_connect(close, "clicked", G_CALLBACK(on_tab_close_clicked), tab);
+	g_signal_connect(events, "button-press-event", G_CALLBACK(on_tab_label_press), tab);
+	gtk_widget_show_all(events);
+	return events;
+}
+
+static void
+tab_free(gpointer data)
+{
+	XtTab *tab = data;
+	g_free(tab->fallback_title);
+	g_free(tab);
+}
+
+/* Create a tab next to the last one, switch to it and start its child.
+ * cmd is the -e command or NULL for the shell. */
+static XtTab *
+new_tab(XtApp *a, char **cmd, const char *cwd)
+{
+	XtConfig *c = &a->cfg;
+	XtTab *tab = g_new0(XtTab, 1);
+	int cols = XT_DEFAULT_COLS, rows = XT_DEFAULT_ROWS;
+	double scale = 1.0;
+
+	if (a->term) {		/* same grid and zoom as the current tab */
+		cols = vte_terminal_get_column_count(VTE_TERMINAL(a->term));
+		rows = vte_terminal_get_row_count(VTE_TERMINAL(a->term));
+		scale = vte_terminal_get_font_scale(VTE_TERMINAL(a->term));
+	}
+
+	tab->a = a;
+	tab->pid = -1;
+	if (c->title)
+		tab->fallback_title = g_strdup(c->title);
+	else if (cmd)
+		tab->fallback_title = g_path_get_basename(cmd[0]);
+	else
+		tab->fallback_title = g_strdup("xterm");
+
+	tab->page = gtk_grid_new();
+	g_object_set_data_full(G_OBJECT(tab->page), TAB_KEY, tab, tab_free);
+
+	tab->term = vte_terminal_new();
+	VteTerminal *t = VTE_TERMINAL(tab->term);
+	gtk_widget_set_hexpand(tab->term, TRUE);
+	gtk_widget_set_vexpand(tab->term, TRUE);
+	tab->scrollbar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL,
+		gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tab->term)));
+	gtk_grid_attach(GTK_GRID(tab->page), tab->term, c->scrollbar_left ? 1 : 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(tab->page), tab->scrollbar, c->scrollbar_left ? 0 : 1, 0, 1, 1);
+	gtk_widget_show(tab->page);
+	gtk_widget_show(tab->term);
+	gtk_widget_set_visible(tab->scrollbar, c->scrollbar);
+
+	apply_colors(a, t);
+	apply_font(a, t);
+	apply_behaviour(a, t);
+	vte_terminal_set_font_scale(t, scale);
+	if (c->url_match)
+		add_dingus(a, t);
+	vte_terminal_set_size(t, cols, rows);
+
+	g_signal_connect(t, "char-size-changed", G_CALLBACK(on_char_size_changed), a);
+	g_signal_connect(t, "window-title-changed", G_CALLBACK(on_title_changed), tab);
+	g_signal_connect(t, "child-exited", G_CALLBACK(on_child_exited), tab);
+	g_signal_connect(t, "selection-changed", G_CALLBACK(on_selection_changed), a);
+	g_signal_connect(t, "increase-font-size", G_CALLBACK(on_increase_font), a);
+	g_signal_connect(t, "decrease-font-size", G_CALLBACK(on_decrease_font), a);
+	g_signal_connect(t, "button-press-event", G_CALLBACK(on_button_press), a);
+
+	GtkNotebook *nb = GTK_NOTEBOOK(a->notebook);
+	int n = gtk_notebook_append_page(nb, tab->page, build_tab_label(tab));
+	gtk_container_child_set(GTK_CONTAINER(nb), tab->page,
+				"tab-expand", TRUE, "tab-fill", TRUE, NULL);
+	gtk_notebook_set_tab_reorderable(nb, tab->page, TRUE);
+	update_title(tab);
+	update_tab_bar(a);
+	gtk_notebook_set_current_page(nb, n);
+
+	/* the first tab is spawned once the window exists: $WINDOWID needs it */
+	if (gtk_widget_get_realized(a->window))
+		spawn_child(a, tab->term, cmd, cwd);
+	return tab;
+}
+
+static void
+act_new_tab(GSimpleAction *act, GVariant *p, gpointer d)
+{
+	(void) act; (void) p;
+	open_tab(d);
+}
+
+static void
+act_close_tab(GSimpleAction *act, GVariant *p, gpointer d)
+{
+	(void) act; (void) p;
+	close_tab(current_tab(d));
+}
+
+static void
+on_window_destroy(GtkWidget *w, gpointer data)
+{
+	(void) w;
+	((XtApp *) data)->closing = TRUE;
+}
+
+/* Tab shortcuts of xfce4-terminal. Apart from opening and closing, the keys
+ * reach the child as usual while there is only one tab. */
+static gboolean
+tab_key_press(XtApp *a, guint mods, guint kv)
+{
+	GtkNotebook *nb = GTK_NOTEBOOK(a->notebook);
+	int n = gtk_notebook_get_n_pages(nb);
+	int cur = gtk_notebook_get_current_page(nb);
+
+	if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
+		if (kv == GDK_KEY_t) {
+			open_tab(a);
+			return TRUE;
+		}
+		if (kv == GDK_KEY_w) {
+			close_tab(current_tab(a));
+			return TRUE;
+		}
+	}
+	if (n < 2)
+		return FALSE;
+	if (kv == GDK_KEY_Page_Up || kv == GDK_KEY_Page_Down) {
+		int step = kv == GDK_KEY_Page_Up ? n - 1 : 1;
+		if (mods == GDK_CONTROL_MASK) {
+			gtk_notebook_set_current_page(nb, (cur + step) % n);
+			return TRUE;
+		}
+		if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
+			gtk_notebook_reorder_child(nb, a->grid, (cur + step) % n);
+			return TRUE;
+		}
+	}
+	if (mods == GDK_MOD1_MASK && kv >= GDK_KEY_1 && kv <= GDK_KEY_9 &&
+	    (int) (kv - GDK_KEY_1) < n) {
+		gtk_notebook_set_current_page(nb, kv - GDK_KEY_1);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* ---------------------------------------------------------------------- *
  * input: shortcuts and links (no context menu, as in classic xterm)
  * ---------------------------------------------------------------------- */
 
@@ -821,6 +1192,9 @@ on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer data)
 	guint mods = ev->state & gtk_accelerator_get_default_mod_mask();
 	guint kv = gdk_keyval_to_lower(ev->keyval);
 	(void) w;
+
+	if (tab_key_press(a, mods, kv))
+		return TRUE;
 
 	if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
 		switch (kv) {
@@ -862,7 +1236,7 @@ on_button_press(GtkWidget *w, GdkEventButton *ev, gpointer data)
 {
 	XtApp *a = data;
 	guint mods = ev->state & gtk_accelerator_get_default_mod_mask();
-	(void) w;
+	(void) w;		/* only the current tab can be clicked */
 
 	/* No context menu: classic xterm has none (its menus are Ctrl+click).
 	 * Ctrl+left click opens the link under the pointer. */
@@ -895,7 +1269,7 @@ find_shell(void)
 }
 
 static void
-spawn_child(XtApp *a)
+spawn_child(XtApp *a, GtkWidget *term, char **cmd, const char *cwd)
 {
 	XtConfig *c = &a->cfg;
 	char **argv;
@@ -922,8 +1296,8 @@ spawn_child(XtApp *a)
 	}
 #endif
 
-	if (a->cmd) {
-		argv = a->cmd;
+	if (cmd) {
+		argv = g_strdupv(cmd);
 	} else if (c->login_shell) {
 		char *base = g_path_get_basename(shell);
 		char *arg0 = g_strconcat("-", base, NULL);
@@ -937,9 +1311,10 @@ spawn_child(XtApp *a)
 		argv[0] = g_strdup(shell);
 	}
 
-	vte_terminal_spawn_async(VTE_TERMINAL(a->term), VTE_PTY_DEFAULT, NULL,
+	vte_terminal_spawn_async(VTE_TERMINAL(term), VTE_PTY_DEFAULT, cwd,
 				 argv, env, flags, NULL, NULL, NULL, -1, NULL,
-				 on_spawn_done, a);
+				 on_spawn_done, NULL);
+	g_strfreev(argv);
 	g_strfreev(env);
 }
 
@@ -986,7 +1361,7 @@ load_all_config(XtApp *a, GPtrArray *ops)
  * ---------------------------------------------------------------------- */
 
 static void
-add_dingus(XtApp *a)
+add_dingus(XtApp *a, VteTerminal *t)
 {
 	static const char *const dingus[] = {
 		"(((gopher|news|telnet|nntp|file|http|ftp|https)://)|(www|ftp)[-A-Za-z0-9]*\\.)[-A-Za-z0-9\\.]+(:[0-9]*)?",
@@ -1004,8 +1379,8 @@ add_dingus(XtApp *a)
 			g_clear_error(&err);
 			continue;
 		}
-		int tag = vte_terminal_match_add_regex(VTE_TERMINAL(a->term), re, 0);
-		vte_terminal_match_set_cursor_name(VTE_TERMINAL(a->term), tag, "pointer");
+		int tag = vte_terminal_match_add_regex(t, re, 0);
+		vte_terminal_match_set_cursor_name(t, tag, "pointer");
 		vte_regex_unref(re);
 		a->have_match = TRUE;
 	}
@@ -1037,8 +1412,7 @@ on_activate(GApplication *gapp, gpointer data)
 		return;
 	}
 	a->window = GTK_WIDGET(gtk_builder_get_object(b, "window"));
-	a->grid = GTK_WIDGET(gtk_builder_get_object(b, "window_grid"));
-	a->scrollbar = GTK_WIDGET(gtk_builder_get_object(b, "scrollbar"));
+	a->notebook = GTK_WIDGET(gtk_builder_get_object(b, "notebook"));
 	a->find_button = GTK_WIDGET(gtk_builder_get_object(b, "find_button"));
 	a->readonly_emblem = GTK_WIDGET(gtk_builder_get_object(b, "readonly_emblem"));
 	g_object_unref(b);
@@ -1050,38 +1424,15 @@ on_activate(GApplication *gapp, gpointer data)
 	gtk_window_set_wmclass(GTK_WINDOW(a->window), a->inst, a->cls);
 	G_GNUC_END_IGNORE_DEPRECATIONS
 
-	/* ----- terminal ----- */
-	a->term = vte_terminal_new();
-	gtk_widget_set_hexpand(a->term, TRUE);
-	gtk_widget_set_vexpand(a->term, TRUE);
-	gtk_range_set_adjustment(GTK_RANGE(a->scrollbar),
-		gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(a->term)));
-	if (c->scrollbar_left) {
-		gtk_container_child_set(GTK_CONTAINER(a->grid), a->scrollbar, "left-attach", 0, NULL);
-		gtk_grid_attach(GTK_GRID(a->grid), a->term, 1, 0, 1, 1);
-	} else {
-		gtk_grid_attach(GTK_GRID(a->grid), a->term, 0, 0, 1, 1);
-	}
-	gtk_widget_set_halign(a->term, GTK_ALIGN_FILL);
-	gtk_widget_set_valign(a->term, GTK_ALIGN_FILL);
-	gtk_widget_show(a->term);
-	gtk_widget_set_visible(a->scrollbar, c->scrollbar);
-
-	apply_colors(a);
-	apply_font(a);
-	apply_behaviour(a);
-	add_dingus(a);
-	if (!c->url_match) {
-		vte_terminal_match_remove_all(VTE_TERMINAL(a->term));
-		a->have_match = FALSE;
-	}
-
 	/* ----- actions ----- */
 	static const GActionEntry win_entries[] = {
 		{ "copy",       act_copy,       "s",  NULL,    NULL },
 		{ "paste",      act_paste,      NULL, NULL,    NULL },
 		{ "reset",      act_reset,      "b",  NULL,    NULL },
 		{ "find",       act_find,       NULL, NULL,    NULL },
+		{ "new-tab",    act_new_tab,    NULL, NULL,    NULL },
+		{ "close-tab",  act_close_tab,  NULL, NULL,    NULL },
+		{ "about",      act_about,      NULL, NULL,    NULL },
 		{ "fullscreen", NULL,           NULL, "false", act_fullscreen_state },
 	};
 	static const GActionEntry app_entries[] = {
@@ -1091,45 +1442,25 @@ on_activate(GApplication *gapp, gpointer data)
 					G_N_ELEMENTS(win_entries), a);
 	g_action_map_add_action_entries(G_ACTION_MAP(gapp), app_entries,
 					G_N_ELEMENTS(app_entries), a);
-	GSimpleAction *input = (GSimpleAction *) g_property_action_new("input-enabled",
-		a->term, "input-enabled");
-	g_action_map_add_action(G_ACTION_MAP(a->window), G_ACTION(input));
-	g_signal_connect(input, "notify::state", G_CALLBACK(on_input_enabled_state), a);
-	g_object_unref(input);
-
 	a->clipboard = gtk_widget_get_clipboard(a->window, GDK_SELECTION_CLIPBOARD);
 	g_signal_connect(a->clipboard, "owner-change", G_CALLBACK(on_clipboard_owner_change), a);
 	build_search_popover(a);
 	update_paste_sensitivity(a);
-	on_selection_changed(VTE_TERMINAL(a->term), a);
 
 	/* ----- signals ----- */
-	g_signal_connect(a->term, "char-size-changed", G_CALLBACK(on_char_size_changed), a);
-	g_signal_connect(a->term, "window-title-changed", G_CALLBACK(on_title_changed), a);
-	g_signal_connect(a->term, "child-exited", G_CALLBACK(on_child_exited), a);
-	g_signal_connect(a->term, "selection-changed", G_CALLBACK(on_selection_changed), a);
-	g_signal_connect(a->term, "increase-font-size", G_CALLBACK(on_increase_font), a);
-	g_signal_connect(a->term, "decrease-font-size", G_CALLBACK(on_decrease_font), a);
-	g_signal_connect(a->term, "button-press-event", G_CALLBACK(on_button_press), a);
 	g_signal_connect(a->window, "key-press-event", G_CALLBACK(on_key_press), a);
 	g_signal_connect(a->window, "window-state-event", G_CALLBACK(on_window_state), a);
 	g_signal_connect(a->window, "map-event", G_CALLBACK(on_map), a);
 
-	/* ----- title ----- */
-	if (c->title)
-		gtk_window_set_title(GTK_WINDOW(a->window), c->title);
-	else if (a->cmd) {
-		char *bn = g_path_get_basename(a->cmd[0]);
-		gtk_window_set_title(GTK_WINDOW(a->window), bn);
-		g_free(bn);
-	} else
-		gtk_window_set_title(GTK_WINDOW(a->window), "xterm");
+	g_signal_connect(a->window, "destroy", G_CALLBACK(on_window_destroy), a);
+	g_signal_connect_after(a->notebook, "switch-page", G_CALLBACK(on_switch_page), a);
+
+	/* ----- first tab ----- */
+	new_tab(a, a->cmd, NULL);
 
 	/* Size and placement: 80x24 cells at the natural size, mapped once.
 	 * There is no geometry handling and no position or size fix up. The
 	 * window manager decides where the window goes. */
-	vte_terminal_set_size(VTE_TERMINAL(a->term), XT_DEFAULT_COLS, XT_DEFAULT_ROWS);
-
 	if (c->maximized)
 		gtk_window_maximize(GTK_WINDOW(a->window));
 	if (c->fullscreen)
@@ -1137,7 +1468,8 @@ on_activate(GApplication *gapp, gpointer data)
 
 	gtk_window_present(GTK_WINDOW(a->window));
 	gtk_widget_grab_focus(a->term);
-	spawn_child(a);		/* after the window exists: $WINDOWID needs it */
+	/* after the window exists: $WINDOWID needs it */
+	spawn_child(a, a->term, a->cmd, NULL);
 }
 
 int
