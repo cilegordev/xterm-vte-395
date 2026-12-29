@@ -162,7 +162,7 @@ usage(FILE *out)
 "  -fg COLOR -bg COLOR -cr COLOR\n"
 "  -rv                reverse video\n"
 "  -sb / -leftbar / -rightbar   scroll bar\n"
-"  -sl LINES          lines kept in scrollback\n"
+"  -sl LINES          lines kept in scrollback, -1 = unlimited (default)\n"
 "  -ls                start the shell as a login shell\n"
 "  -hold              keep the window after the command exits\n"
 "  -bc                blinking cursor\n"

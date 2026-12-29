@@ -104,7 +104,7 @@ The files use INI syntax. Key names ignore case, `-` and `_`, so `saveLines`,
 | `face-name`, `face-size`, `font` | DejaVu Sans Mono, 12 |
 | `foreground`, `background`, `cursor-color` | white, black, theme |
 | `color0` to `color15` | VTE built-in palette |
-| `scrollback` | 10000 |
+| `scrollback` | -1 (unlimited) |
 | `scrollbar`, `scrollbar-left` | true, false |
 | `login-shell`, `hold`, `reverse-video` | false |
 | `cursor-blink`, `cursor-shape` | system, block |
@@ -147,7 +147,7 @@ A `+` in front of a boolean option turns it off.
 | `-fg`, `-bg`, `-cr` | Foreground, background and cursor colour |
 | `-rv` | Reverse video |
 | `-sb`, `-leftbar`, `-rightbar` | Scroll bar and its side |
-| `-sl lines` | Lines of scrollback |
+| `-sl lines` | Lines of scrollback, `-1` for unlimited |
 | `-ls` | Login shell |
 | `-hold` | Keep the window after the command exits |
 | `-bc` | Blinking cursor |
@@ -237,8 +237,6 @@ desktop entries are exempt.
 
 - The UI definitions and the window logic are derived from the VTE demo terminal (`src/app` of vte 0.74, Christian Persch).
 - Icons, desktop entry, appdata and the documents in `docs/upstream` come from xterm by Thomas E. Dickey.
-
-xterm-vte is not affiliated with the xterm or VTE projects.
 
 ## License
 

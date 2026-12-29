@@ -17,7 +17,7 @@ typedef struct {
 	char *fg, *bg, *cursor, *hl_bg, *hl_fg;
 	char *color[16];
 
-	int scrollback;
+	int scrollback;		/* lines, negative = unlimited */
 	gboolean scrollbar;
 	gboolean scrollbar_left;
 

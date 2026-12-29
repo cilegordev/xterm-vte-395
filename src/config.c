@@ -35,7 +35,7 @@ xt_config_init(XtConfig *c)
 	c->fg = g_strdup("#ffffff");
 	c->bg = g_strdup("#000000");
 	/* c->color[] stays NULL: use VTE's default palette */
-	c->scrollback = 10000;
+	c->scrollback = -1;	/* negative = unlimited */
 	c->scrollbar = TRUE;
 	c->scrollbar_left = FALSE;
 	c->cursor_blink = -1;
