@@ -3,10 +3,7 @@
 A terminal emulator for X with the classic **xterm command line**, built on
 **GTK 3** and the **VTE** widget, with a **Meson** build system.
 
-The window looks and behaves like the VTE demo terminal (`vte-2.91`) with a
-header bar, copy, paste, find and new tab buttons, tabs, a menu and a search popover. The
-command line options, X resources, `resize`, `uxterm` and `koi8rxterm` of
-xterm are kept, so existing launchers and scripts keep working.
+The window looks and behaves like the VTE demo terminal (`vte-2.91`). The command line options, X resources, `resize`, `uxterm` and `koi8rxterm` of xterm are kept, so existing launchers and scripts keep working.
 
 ## Features
 
@@ -28,36 +25,104 @@ xterm are kept, so existing launchers and scripts keep working.
 
 ## Requirements
 
-| Component | Version |
-| --- | --- |
-| GTK | 3.24 or newer |
-| VTE (`vte-2.91`) | 0.74 or newer |
-| GLib | 2.66 or newer |
-| Meson | 1.0 or newer |
-| Ninja, a C compiler, `glib-compile-resources` | any recent version |
-| libX11 headers | optional, used for X resources and `WINDOWID` |
+* C, Ninja, pkg-config and glib-compile-resources
+* Meson 1.0 or newer
+* GTK 3.24 or newer
+* VTE (vte-2.91) 0.74 or newer
+* GLib 2.66 or newer
+* Optional: libX11 headers, for X resources and WINDOWID
 
-Install the build dependencies:
+## Install dependencies
 
-```sh
-# Fedora
-sudo dnf install gcc meson ninja-build glib2-devel gtk3-devel vte291-devel libX11-devel desktop-file-utils
+Debian base:
 
-# Debian and Ubuntu
-sudo apt install gcc meson ninja-build libglib2.0-dev-bin libgtk-3-dev libvte-2.91-dev libx11-dev desktop-file-utils
+```bash
+sudo apt install gcc meson ninja-build pkg-config libglib2.0-dev-bin libgtk-3-dev libvte-2.91-dev libx11-dev desktop-file-utils
+```
+
+Fedora base:
+
+```bash
+sudo dnf install gcc meson ninja-build pkgconf-pkg-config glib2-devel gtk3-devel vte291-devel libX11-devel desktop-file-utils
+```
+
+Arch base:
+
+```bash
+sudo pacman -S gcc meson ninja pkgconf glib2-devel gtk3 vte3 libx11 desktop-file-utils
 ```
 
 ## Build and install
 
-```sh
+Run these in the source directory.
+
+```bash
 meson setup build --prefix=/usr --sysconfdir=/etc
 meson compile -C build
-meson test -C build
 sudo meson install -C build
 ```
 
-The option `-Dx11=disabled` builds without Xlib. X resources are then not read
-and `WINDOWID` is not exported.
+| Option | Effect |
+| --- | --- |
+| `-Dx11=disabled` | Builds without Xlib. X resources are not read and `WINDOWID` is not exported |
+
+Start the terminal with `xterm`.
+
+## Test
+
+After compiling:
+
+```bash
+meson test -C build
+```
+
+## Uninstall
+
+```bash
+sudo ninja -C build uninstall
+```
+
+Your settings in `~/.config/xterm/` stay on disk.
+
+## Configuration
+
+Sources are read in this order and later ones win:
+
+1. `/etc/xdg/xterm/xterm.conf`
+2. `~/.config/xterm/xterm.conf`
+3. X resources from `xrdb`, for lines that start with `XTerm`, the instance name or `*`
+4. Command line options and `-xrm`
+
+Set `XTERM_CONFIG` to read a single file instead of the first two.
+
+The files use INI syntax. Key names ignore case, `-` and `_`, so `saveLines`,
+`save-lines` and `scrollback` are the same key. The default file is
+[`data/xterm.conf`](data/xterm.conf).
+
+| Key | Default |
+| --- | --- |
+| `face-name`, `face-size`, `font` | DejaVu Sans Mono, 12 |
+| `foreground`, `background`, `cursor-color` | white, black, theme |
+| `color0` to `color15` | VTE built-in palette |
+| `scrollback` | 10000 |
+| `scrollbar`, `scrollbar-left` | true, false |
+| `login-shell`, `hold`, `reverse-video` | false |
+| `cursor-blink`, `cursor-shape` | system, block |
+| `audible-bell`, `bold-colors` | false |
+| `mouse-autohide` | true |
+| `scroll-on-output`, `scroll-on-keystroke` | false, true |
+| `url-matching` | true |
+| `word-chars` | `-./?%&#:_=+@~` |
+| `term-name` | `xterm-256color` |
+| `encoding`, `utf8`, `cjk-width` | locale, default, 1 |
+| `sixel-graphics` | false, needs a VTE built with sixel |
+| `maximized`, `fullscreen` | false |
+
+### Environment
+
+The child process gets `TERM`, `COLORTERM=truecolor`, `XTERM_VERSION`,
+`XTERM_SHELL`, `XTERM_LOCALE` and, on X11, `WINDOWID`. `SHELL` selects the
+shell. `XTERM_PROGRAM` selects the binary used by `uxterm` and `koi8rxterm`.
 
 ## Usage
 
@@ -117,62 +182,12 @@ A `+` in front of a boolean option turns it off.
 | Shift+Ctrl+Plus, Shift+Ctrl+Minus | Larger and smaller font |
 | Shift or Ctrl with keypad Plus or Minus | Larger and smaller font (handled by VTE) |
 | Shift+Ctrl+0 | Normal font size |
+| F11 | Enter or leave full screen |
 | Ctrl+click | Open the URL under the pointer |
 | Middle click | Paste the primary selection |
 
-## Configuration
-
-Sources are read in this order and later ones win:
-
-1. `/etc/xdg/xterm/xterm.conf`
-2. `~/.config/xterm/xterm.conf`
-3. X resources from `xrdb`, for lines that start with `XTerm`, the instance name or `*`
-4. Command line options and `-xrm`
-
-Set `XTERM_CONFIG` to read a single file instead of the first two.
-
-The files use INI syntax. Key names ignore case, `-` and `_`, so `saveLines`,
-`save-lines` and `scrollback` are the same key. The default file is
-[`data/xterm.conf`](data/xterm.conf).
-
-| Key | Default |
-| --- | --- |
-| `face-name`, `face-size`, `font` | DejaVu Sans Mono, 12 |
-| `foreground`, `background`, `cursor-color` | white, black, theme |
-| `color0` to `color15` | VTE built-in palette |
-| `scrollback` | 10000 |
-| `scrollbar`, `scrollbar-left` | true, false |
-| `login-shell`, `hold`, `reverse-video` | false |
-| `cursor-blink`, `cursor-shape` | system, block |
-| `audible-bell`, `bold-colors` | false |
-| `mouse-autohide` | true |
-| `scroll-on-output`, `scroll-on-keystroke` | false, true |
-| `url-matching` | true |
-| `word-chars` | `-./?%&#:_=+@~` |
-| `term-name` | `xterm-256color` |
-| `encoding`, `utf8`, `cjk-width` | locale, default, 1 |
-| `sixel-graphics` | false, needs a VTE built with sixel |
-| `maximized`, `fullscreen` | false |
-
-## Environment
-
-The child process gets `TERM`, `COLORTERM=truecolor`, `XTERM_VERSION`,
-`XTERM_SHELL`, `XTERM_LOCALE` and, on X11, `WINDOWID`. `SHELL` selects the
-shell. `XTERM_PROGRAM` selects the binary used by `uxterm` and `koi8rxterm`.
-
-## Differences from classic xterm
-
-| Area | xterm-vte |
-| --- | --- |
-| Terminal engine | VTE, so the escape sequences are the ones VTE supports |
-| Tektronix 4014 and ReGIS | Not available |
-| Xt menus and `XTerm.ad` | Replaced by the GTK menu and `xterm.conf` |
-| `-geometry` and window position | Ignored, the window manager decides |
-| `-into`, `-S` | Not supported |
-| utmp logging | Not done |
-| Right click | No menu |
-
-## How the window size is chosen
+<details>
+<summary><b>How the window size is chosen</b></summary>
 
 The terminal is asked for 80x24 cells and the window is shown with the natural
 size that results. GTK adds the header bar and the shadow of the client side
@@ -181,7 +196,10 @@ hints that are set earlier lack the decoration sizes and make GTK round the
 height down and lose a row. Zooming the font resizes the window so that the
 grid stays the same.
 
-## Project layout
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
 
 ```text
 src/        C sources: main.c, config.c, config.h, resize.c
@@ -193,21 +211,35 @@ tests/      tests run by meson test, including the comment style check
 docs/       upstream documents kept for reference
 ```
 
-## License and credits
+</details>
 
-- The program is licensed under **GPL-3.0-or-later**, see [`LICENSE`](LICENSE).
-  The UI definitions and the window logic are derived from the VTE demo
-  terminal (`src/app` of vte 0.74, Christian Persch).
-- Icons, desktop entry, appdata and the documents in `docs/upstream` come from
-  xterm by Thomas E. Dickey and keep the X11 license, see
-  [`LICENSE.X11`](LICENSE.X11).
-- The text of the GPL and the upstream documents are kept verbatim.
-
-xterm-vte is not affiliated with the xterm or VTE projects.
-
-## Contributing
+<details>
+<summary><b>Contributing</b></summary>
 
 Comments and documentation in this project do not use the semicolon
 character. `meson test` checks this rule for C comments and for all text,
 build, script and man page files. License texts, upstream documents and
 desktop entries are exempt.
+
+</details>
+
+## Limitations
+
+- The terminal engine is VTE, so only the escape sequences that VTE supports are available.
+- Tektronix 4014 and ReGIS are not available.
+- The Xt menus and `XTerm.ad` are replaced by the GTK menu and `xterm.conf`.
+- `-geometry` and the window position are ignored because the window manager decides.
+- `-into` and `-S` are not supported.
+- utmp logging is not done.
+- Right click does not open a menu.
+
+## Credits
+
+- The UI definitions and the window logic are derived from the VTE demo terminal (`src/app` of vte 0.74, Christian Persch).
+- Icons, desktop entry, appdata and the documents in `docs/upstream` come from xterm by Thomas E. Dickey.
+
+xterm-vte is not affiliated with the xterm or VTE projects.
+
+## License
+
+The program is licensed under **GPL-3.0-or-later**, see [`LICENSE`](LICENSE). The material from xterm listed in Credits keeps the X11 license, see [`LICENSE.X11`](LICENSE.X11). The text of the GPL and the upstream documents are kept verbatim.

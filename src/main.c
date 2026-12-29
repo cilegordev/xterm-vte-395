@@ -1193,6 +1193,13 @@ on_key_press(GtkWidget *w, GdkEventKey *ev, gpointer data)
 	guint kv = gdk_keyval_to_lower(ev->keyval);
 	(void) w;
 
+	/* F11 enters and leaves full screen, where the header bar is hidden */
+	if (mods == 0 && kv == GDK_KEY_F11) {
+		g_action_group_activate_action(G_ACTION_GROUP(a->window),
+					       "fullscreen", NULL);
+		return TRUE;
+	}
+
 	if (tab_key_press(a, mods, kv))
 		return TRUE;
 
